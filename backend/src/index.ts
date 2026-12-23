@@ -1,5 +1,7 @@
-import { workshops, studio } from "./catalogue";
+
+import { getWorkshops, getStudioInfo } from "./catalogue";
 import { generateReply } from "./agent";
+
 import {
     getOrCreateCustomer,
     getOrCreateConversation,
@@ -14,16 +16,25 @@ interface Env {
 }
 
 export default {
-    async fetch(request: Request, env: Env): Promise<Response> {
+    async fetch(
+        request: Request,
+        env: Env
+    ): Promise<Response> {
+
         const url = new URL(request.url);
 
-        // AI Chat endpoint
-        if (url.pathname === "/chat" && request.method === "POST") {
+        // Chat endpoint
+        if (
+            url.pathname === "/chat" &&
+            request.method === "POST"
+        ) {
+            const apiKey =
+                request.headers.get("X-API-Key");
 
-            // API key authentication
-            const apiKey = request.headers.get("X-API-Key");
-
-            if (!env.CHAT_API_KEY || apiKey !== env.CHAT_API_KEY) {
+            if (
+                !env.CHAT_API_KEY ||
+                apiKey !== env.CHAT_API_KEY
+            ) {
                 return Response.json(
                     {
                         success: false,
@@ -39,25 +50,29 @@ export default {
                     phone_number?: string;
                 };
 
-                // Validate message
                 if (
                     typeof body.message !== "string" ||
                     !body.message.trim() ||
                     body.message.length > 2000
                 ) {
                     return Response.json(
-                        { error: "Invalid message" },
+                        {
+                            error: "Invalid message",
+                        },
                         { status: 400 }
                     );
                 }
 
-                // Validate customer phone number
                 if (
                     typeof body.phone_number !== "string" ||
-                    !/^\+?[1-9]\d{7,14}$/.test(body.phone_number.trim())
+                    !/^\+?[1-9]\d{7,14}$/.test(
+                        body.phone_number.trim()
+                    )
                 ) {
                     return Response.json(
-                        { error: "Invalid phone number" },
+                        {
+                            error: "Invalid phone number",
+                        },
                         { status: 400 }
                     );
                 }
@@ -65,36 +80,36 @@ export default {
                 const start = Date.now();
 
                 const message = body.message.trim();
+
                 const phoneNumber = body.phone_number
                     .trim()
                     .replace(/^\+/, "");
 
-                // Identify customer
-                const customerId = await getOrCreateCustomer(
-                    env.DB,
-                    phoneNumber
-                );
+                const customerId =
+                    await getOrCreateCustomer(
+                        env.DB,
+                        phoneNumber
+                    );
 
-                // Retrieve active conversation
-                const conversationId = await getOrCreateConversation(
-                    env.DB,
-                    customerId
-                );
+                const conversationId =
+                    await getOrCreateConversation(
+                        env.DB,
+                        customerId
+                    );
 
-                // Retrieve previous messages
-                const history = await getChatHistory(
-                    env.DB,
-                    conversationId
-                );
+                const history =
+                    await getChatHistory(
+                        env.DB,
+                        conversationId
+                    );
 
-                // Generate context-aware AI response
                 const result = await generateReply(
                     env.AI,
+                    env.DB,
                     message,
                     history
                 );
 
-                // Store user message and AI response
                 await saveChatTurn(
                     env.DB,
                     conversationId,
@@ -126,76 +141,124 @@ export default {
             }
         }
 
+        // Only GET requests are allowed
+        // for the remaining endpoints.
         if (request.method !== "GET") {
             return Response.json(
-                { error: "Method not allowed" },
+                {
+                    error: "Method not allowed",
+                },
                 { status: 405 }
             );
         }
 
-        // Health check
-        if (url.pathname === "/") {
-            return Response.json({
-                status: "online",
-                service: "Know How WhatsApp Chatbot",
-                version: "1.1.0",
-            });
-        }
+        try {
 
-        // Studio information
-        if (url.pathname === "/studio") {
-            return Response.json(studio);
-        }
-
-        // Workshop catalogue
-        if (url.pathname === "/catalogue") {
-            return Response.json({
-                total: workshops.length,
-                workshops,
-            });
-        }
-
-        // Budget-based recommendations
-        if (url.pathname === "/recommend") {
-            const budget = Number(
-                url.searchParams.get("budget") ?? 1000
-            );
-
-            const people = Number(
-                url.searchParams.get("people") ?? 1
-            );
-
-            if (
-                !Number.isFinite(budget) ||
-                budget <= 0 ||
-                !Number.isSafeInteger(people) ||
-                people <= 0
-            ) {
-                return Response.json(
-                    { error: "Invalid budget or participant count" },
-                    { status: 400 }
-                );
+            // Health endpoint
+            if (url.pathname === "/") {
+                return Response.json({
+                    status: "online",
+                    service: "Know How WhatsApp Chatbot",
+                    version: "1.2.0",
+                });
             }
 
-            const recommendations = workshops
-                .filter(w => w.price * people <= budget)
-                .map(w => ({
-                    ...w,
-                    participants: people,
-                    totalPrice: w.price * people,
-                }));
+            // Studio information
+            if (url.pathname === "/studio") {
+                const studio = await getStudioInfo(
+                    env.DB
+                );
 
-            return Response.json({
-                budget,
-                people,
-                total: recommendations.length,
-                recommendations,
-            });
+                return Response.json(studio);
+            }
+
+            // Workshop catalogue
+            if (url.pathname === "/catalogue") {
+                const workshops = await getWorkshops(
+                    env.DB
+                );
+
+                return Response.json({
+                    total: workshops.length,
+                    workshops,
+                });
+            }
+
+            // Budget-based recommendations
+            if (url.pathname === "/recommend") {
+                const budget = Number(
+                    url.searchParams.get("budget")
+                    ?? 1000
+                );
+
+                const people = Number(
+                    url.searchParams.get("people")
+                    ?? 1
+                );
+
+                const budgetPaise =
+                    Math.round(budget * 100);
+
+                if (
+                    !Number.isFinite(budget) ||
+                    budget <= 0 ||
+                    !Number.isSafeInteger(budgetPaise) ||
+                    !Number.isSafeInteger(people) ||
+                    people <= 0 ||
+                    people > 10000
+                ) {
+                    return Response.json(
+                        {
+                            error:
+                                "Invalid budget or participant count",
+                        },
+                        { status: 400 }
+                    );
+                }
+
+                const workshops = await getWorkshops(
+                    env.DB
+                );
+
+                const recommendations = workshops
+                    .filter(
+                        workshop =>
+                            workshop.pricePaise * people
+                            <= budgetPaise
+                    )
+                    .map(workshop => ({
+                        ...workshop,
+                        participants: people,
+                        totalPrice:
+                            (workshop.pricePaise * people)
+                            / 100,
+                    }));
+
+                return Response.json({
+                    budget,
+                    people,
+                    total: recommendations.length,
+                    recommendations,
+                });
+            }
+
+            return Response.json(
+                {
+                    error: "Endpoint not found",
+                },
+                { status: 404 }
+            );
+
+        } catch (error) {
+            console.error("API error:", error);
+
+            return Response.json(
+                {
+                    success: false,
+                    error: "Internal server error",
+                },
+                { status: 500 }
+            );
         }
-
-        return Response.json(
-            { error: "Endpoint not found" },
-            { status: 404 }
-        );
     },
 };

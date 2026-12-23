@@ -1,29 +1,83 @@
 
-export const workshops = [
-  { id: 1, name: "Plushie Making", price: 699, tags: ["cute", "kids", "couples", "fabric"] },
-  { id: 2, name: "Fridge Magnet", price: 649, tags: ["painting", "kids", "keepsake"] },
-  { id: 3, name: "Leather Diary", price: 649, tags: ["journaling", "customization"] },
-  { id: 4, name: "Phone Case Customization", price: 599, tags: ["customization", "trendy"] },
-  { id: 5, name: "Tote Bag Painting", price: 499, tags: ["painting", "budget", "fashion"] },
-  { id: 6, name: "Candle Making", price: 699, tags: ["relaxing", "couples", "home decor"] },
-  { id: 7, name: "Coaster Making", price: 599, tags: ["home decor", "painting"] },
-  { id: 8, name: "Wall Hanger", price: 599, tags: ["home decor", "creative"] },
-  { id: 9, name: "Clock Making", price: 799, tags: ["home decor", "functional"] },
-  { id: 10, name: "Lippan Art", price: 799, tags: ["traditional", "home decor"] },
-  { id: 11, name: "Mandala Art", price: 699, tags: ["relaxing", "painting"] },
-  { id: 12, name: "Vision Board", price: 699, tags: ["personal", "creative"] },
-  { id: 13, name: "Snow Globe", price: 899, tags: ["cute", "couples", "keepsake"] },
-  { id: 14, name: "Embroidery", price: 899, tags: ["fabric", "relaxing"] },
-  { id: 15, name: "Clay Miniature", price: 599, tags: ["clay", "cute", "creative"] },
-  { id: 16, name: "Clay Coaster", price: 699, tags: ["clay", "home decor"] },
-  { id: 17, name: "Letter Writing", price: 250, tags: ["romantic", "budget", "couples"] },
-  { id: 18, name: "Ring Making", price: 1749, tags: ["jewellery", "couples", "premium"] }
-];
-
-export const studio = {
-  name: "Know How Art Studio",
-  location: "Jayanagar, Bengaluru",
-  openingTime: "11:00 AM",
-  closingTime: "7:00 PM",
-  currency: "INR"
+export type Workshop = {
+    id: number;
+    name: string;
+    description: string | null;
+    price: number;
+    pricePaise: number;
+    durationMinutes: number;
+    tags: string[];
 };
+
+type WorkshopRow = {
+    id: number;
+    name: string;
+    description: string | null;
+    price_paise: number;
+    duration_minutes: number;
+    tags: string;
+};
+
+export async function getWorkshops(
+    db: D1Database
+): Promise<Workshop[]> {
+    const result = await db.prepare(`
+        SELECT
+            id,
+            name,
+            description,
+            price_paise,
+            duration_minutes,
+            tags
+        FROM workshops
+        WHERE is_active = 1
+        ORDER BY id
+    `).all<WorkshopRow>();
+
+    return result.results.map(row => ({
+        id: row.id,
+        name: row.name,
+        description: row.description,
+        price: row.price_paise / 100,
+        pricePaise: row.price_paise,
+        durationMinutes: row.duration_minutes,
+        tags: JSON.parse(row.tags) as string[],
+    }));
+}
+
+export async function getStudioInfo(
+    db: D1Database
+) {
+    const result = await db.prepare(`
+        SELECT key, value
+        FROM studio_settings
+        WHERE key IN (
+            'opening_time',
+            'closing_time',
+            'timezone',
+            'operating_days'
+        )
+    `).all<{
+        key: string;
+        value: string;
+    }>();
+
+    const settings = Object.fromEntries(
+        result.results.map(row => [
+            row.key,
+            row.value,
+        ])
+    );
+
+    return {
+        name: "Know How Art Studio",
+        location: "Jayanagar, Bengaluru",
+        openingTime: settings.opening_time,
+        closingTime: settings.closing_time,
+        timezone: settings.timezone,
+        operatingDays: JSON.parse(
+            settings.operating_days
+        ),
+        currency: "INR",
+    };
+}
