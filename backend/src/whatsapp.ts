@@ -1,12 +1,4 @@
-
-import { generateReply } from "./agent";
-
-import {
-    getOrCreateCustomer,
-    getOrCreateConversation,
-    getChatHistory,
-    saveChatTurn,
-} from "./database";
+import { processCustomerMessage } from "./conversation";
 
 const GRAPH_API_VERSION = "v25.0";
 
@@ -318,29 +310,11 @@ async function processMessage(
             return;
         }
 
-        const customerId =
-            await getOrCreateCustomer(
-                env.DB,
-                message.from
-            );
-
-        const conversationId =
-            await getOrCreateConversation(
-                env.DB,
-                customerId
-            );
-
-        const history =
-            await getChatHistory(
-                env.DB,
-                conversationId
-            );
-
-        const result = await generateReply(
+        const result = await processCustomerMessage(
             env.AI,
             env.DB,
-            userMessage,
-            history
+            message.from,
+            userMessage
         );
 
         const reply = result.reply
@@ -360,15 +334,9 @@ async function processMessage(
             replyMessageId
         );
 
-        await saveChatTurn(
-            env.DB,
-            conversationId,
-            userMessage,
-            reply
-        );
-
         console.log(
-            "WhatsApp message processed successfully"
+            "WhatsApp message processed successfully",
+            result.response_type
         );
 
     } catch (error) {
