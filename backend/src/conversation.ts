@@ -1,4 +1,3 @@
-
 import { generateReply } from "./agent";
 
 import {
@@ -18,7 +17,6 @@ export async function processCustomerMessage(
     phoneNumber: string,
     message: string
 ) {
-
     const start = Date.now();
 
     const normalizedPhone = phoneNumber
@@ -75,7 +73,6 @@ export async function processCustomerMessage(
         );
 
     if (bookingAction.handled) {
-
         await saveChatTurn(
             db,
             conversationId,
@@ -96,6 +93,7 @@ export async function processCustomerMessage(
             booking_status:
                 bookingAction.bookingStatus ?? null,
             proposal: null,
+            actionable_proposal: null,
             model: null,
             history_messages: history.length,
             usage: null,
@@ -149,6 +147,7 @@ export async function processCustomerMessage(
         booking_status: null,
 
         proposal: result.proposal,
+        actionable_proposal: result.actionableProposal ?? null,
 
         model: result.model,
         history_messages: history.length,

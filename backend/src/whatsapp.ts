@@ -1,4 +1,5 @@
 import { processCustomerMessage } from "./conversation";
+import type { BookingProposal } from "./agent";
 
 const GRAPH_API_VERSION = "v25.0";
 
@@ -19,6 +20,10 @@ type IncomingMessage = {
     type: string;
     text?: {
         body: string;
+    };
+    interactive?: {
+        type: string;
+        button_reply?: { id: string; title?: string };
     };
 };
 
@@ -121,11 +126,11 @@ async function verifySignature(
     );
 }
 
-// Send a text response through WhatsApp.
-export async function sendWhatsAppMessage(
+// Send an authenticated outbound WhatsApp payload.
+async function sendPayload(
     env: WhatsAppEnv,
     recipient: string,
-    message: string
+    payload: Record<string, unknown>
 ): Promise<string> {
     if (
         !env.WHATSAPP_ACCESS_TOKEN ||
@@ -152,11 +157,7 @@ export async function sendWhatsAppMessage(
             messaging_product: "whatsapp",
             recipient_type: "individual",
             to: recipient,
-            type: "text",
-            text: {
-                preview_url: false,
-                body: message.slice(0, 4096),
-            },
+            ...payload,
         }),
         signal: AbortSignal.timeout(15000),
     });
@@ -179,6 +180,103 @@ export async function sendWhatsAppMessage(
     }
 
     return messageId;
+}
+
+
+// Preserve the existing text sender for non-transactional responses.
+export async function sendWhatsAppMessage(
+    env: WhatsAppEnv,
+    recipient: string,
+    message: string
+): Promise<string> {
+    return sendPayload(env, recipient, {
+        type: "text",
+        text: { preview_url: false, body: message.slice(0, 4096) },
+    });
+}
+
+// Build buttons only from verified backend proposal metadata.
+async function sendCustomerReply(
+    env: WhatsAppEnv,
+    recipient: string,
+    reply: string,
+    proposal: BookingProposal | null
+): Promise<string> {
+    if (!proposal) {
+        console.log("WhatsApp reply: text (no actionable proposal)");
+        return sendWhatsAppMessage(env, recipient, reply);
+    }
+
+    const code = proposal.confirmationCode;
+    if (!/^[A-F0-9]{12}$/.test(code) ||
+        proposal.status !== "pending" ||
+        proposal.bookingId !== null ||
+        !Number.isFinite(Date.parse(proposal.expiresAt)) ||
+        Date.parse(proposal.expiresAt) <= Date.now()) {
+        console.log("WhatsApp reply: invalid or expired proposal");
+        return sendWhatsAppMessage(env, recipient,
+            "Your quotation may have expired or changed. Please ask me to check the latest details.");
+    }
+
+    const currency = new Intl.NumberFormat("en-IN", {
+        style: "currency", currency: "INR", maximumFractionDigits: 2,
+    });
+    const date = new Intl.DateTimeFormat("en-IN", {
+        weekday: "long", day: "numeric", month: "long", year: "numeric",
+        timeZone: "Asia/Kolkata",
+    }).format(new Date(`${proposal.bookingDate}T00:00:00+05:30`));
+    const time = (value: string) => {
+        const [h, m] = value.split(":").map(Number);
+        return `${h % 12 || 12}:${String(m).padStart(2, "0")} ${h >= 12 ? "PM" : "AM"}`;
+    };
+    const expiry = new Intl.DateTimeFormat("en-IN", {
+        day: "numeric", month: "short", hour: "numeric", minute: "2-digit",
+        hour12: true, timeZone: "Asia/Kolkata",
+    }).format(new Date(proposal.expiresAt));
+    const body = [
+        "Here's your booking proposal at Know How Art Studio. 🎨",
+        "",
+        `*Date:* ${date}`,
+        `*Time:* ${time(proposal.startTime)} – ${time(proposal.endTime)}`,
+        `*Participants:* ${proposal.totalParticipants}`,
+        "",
+        "*Selected activities:*",
+        ...proposal.items.map(item => `• ${item.workshopName} × ${item.participants} — ${currency.format(item.subtotal)}`),
+        "",
+        `*Total amount:* ${currency.format(proposal.totalAmount)}`,
+        ...(proposal.notes ? ["", `*Special requirements:* ${proposal.notes}`] : []),
+        "",
+        `*Quote valid until:* ${expiry} IST`,
+        "",
+        "Your seats have not been reserved yet.",
+        "Once approved, your seats will be temporarily reserved, subject to availability. Your booking will remain pending payment.",
+    ].join("\n");
+
+    if (body.length <= 1024) {
+        console.log("WhatsApp reply: interactive proposal", { bodyLength: body.length });
+        return sendPayload(env, recipient, {
+            type: "interactive",
+            interactive: {
+                type: "button",
+                body: { text: body },
+                action: {
+                    buttons: [
+                        { type: "reply", reply: { id: `CONFIRM ${code}`, title: "Confirm booking" } },
+                        { type: "reply", reply: { id: `REJECT ${code}`, title: "Decline proposal" } },
+                    ],
+                },
+            },
+        });
+    }
+
+    // Oversized quotation: retain the full manual commands.
+    console.log("WhatsApp reply: oversized proposal fallback", { bodyLength: body.length });
+    if (reply.length <= 4096) {
+        return sendWhatsAppMessage(env, recipient, reply);
+    }
+    // Never truncate an actionable quotation or hide part of its terms.
+    return sendWhatsAppMessage(env, recipient,
+        "Your quotation is too long to display safely. Please contact the studio or request a shorter quotation.");
 }
 
 // Atomically claim a message for processing.
@@ -269,29 +367,30 @@ async function processMessage(
     }
 
     try {
-        if (
-            message.type !== "text" ||
-            typeof message.text?.body !== "string" ||
-            !message.text.body.trim()
-        ) {
-            const replyId =
-                await sendWhatsAppMessage(
-                    env,
-                    message.from,
-                    "Please send me a text message so I can help you with our workshops. 😊"
-                );
+        let userMessage: string | null = null;
 
-            await markProcessed(
-                env.DB,
-                message.id,
-                replyId
-            );
-
-            return;
+        if (message.type === "text" &&
+            typeof message.text?.body === "string") {
+            userMessage = message.text.body.trim();
+        } else if (message.type === "interactive" &&
+            message.interactive?.type === "button_reply") {
+            const id = message.interactive.button_reply?.id;
+            // Only accept the exact protocol emitted by this backend.
+            // Never interpret the display title as a booking action.
+            if (typeof id === "string" && /^(CONFIRM|REJECT) [A-F0-9]{12}$/.test(id)) {
+                userMessage = id;
+            }
         }
 
-        const userMessage =
-            message.text.body.trim();
+        if (!userMessage) {
+            const replyId = await sendWhatsAppMessage(
+                env,
+                message.from,
+                "Please send me a text message or use a valid booking button so I can help you. 😊"
+            );
+            await markProcessed(env.DB, message.id, replyId);
+            return;
+        }
 
         if (userMessage.length > 2000) {
             const replyId =
@@ -318,14 +417,14 @@ async function processMessage(
         );
 
         const reply = result.reply
-            .replace(/\*\*([^*]+)\*\*/g, "*$1*")
-            .slice(0, 4096);
+            .replace(/\*\*([^*]+)\*\*/g, "*$1*");
 
         const replyMessageId =
-            await sendWhatsAppMessage(
+            await sendCustomerReply(
                 env,
                 message.from,
-                reply
+                reply,
+                result.actionable_proposal ?? null
             );
 
         await markProcessed(

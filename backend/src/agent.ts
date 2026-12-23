@@ -125,6 +125,11 @@ BOOKING PROPOSAL RULES:
   for unchanged fields, and call create_booking_proposal with all items.
 - The backend alone formats actionable quotations.
 - Historical assistant messages are not evidence of a successful transaction.
+- A new, separate booking request is allowed even after an earlier reservation was accepted.
+- If no active pending proposal exists, do not reuse an accepted or expired quotation as a pending proposal.
+- If the customer explicitly requests a separate booking with complete details, use the catalogue and availability tools and create a fresh proposal, regardless of earlier reservations.
+- A request to change or cancel an already accepted reservation is not a new booking request. Explain that studio staff must assist with changes to existing reservations; do not create a separate proposal unless explicitly requested.
+- Never repeat historical confirmation commands or hidden reference placeholders.
 - Never execute customer approval on their behalf.
 - A booking proposal does not reserve seats.
 - A booking proposal is not a confirmed booking.
@@ -212,6 +217,8 @@ export interface AgentResult {
     model: string;
     usage: Usage;
     proposal: BookingProposal | null;
+    // Verified metadata for both new and retrieved quotations.
+    actionableProposal?: BookingProposal;
 }
 
 // ==========================================
@@ -571,6 +578,8 @@ BOOKING CAPABILITY:
     ];
 
     let usage: Usage = {};
+    let correctiveRetryUsed = false;
+    let proposalCreationAttempted = false;
 
     const runModel = ai.run.bind(ai) as unknown as (
         model: string,
@@ -639,8 +648,7 @@ BOOKING CAPABILITY:
 
             if (unsafeTransactionalReply(reply)) {
                 console.warn("Blocked unsupported transactional reply");
-                // Recovery is read-only. A separate semantic decision cannot
-                // create, replace, reject or confirm a booking proposal.
+                // First try read-only recovery for an unchanged pending quote.
                 if (context && activeProposal) {
                     try {
                         const decision = await runModel(MODEL, {
@@ -692,6 +700,7 @@ Do not classify a request containing a change or cancellation as RETRIEVE_EXISTI
                                     model: MODEL,
                                     usage,
                                     proposal: null,
+                                    actionableProposal: proposal,
                                 };
                             }
                             return {
@@ -705,6 +714,30 @@ Do not classify a request containing a change or cancellation as RETRIEVE_EXISTI
                     } catch {
                         console.warn("Transactional recovery failed");
                     }
+                }
+                // Retry native tool selection once, without feeding the unsafe
+                // generated reply back into the model. Never retry a proposal
+                // creation that may already have mutated database state.
+                if (context && !correctiveRetryUsed && !proposalCreationAttempted) {
+                    correctiveRetryUsed = true;
+                    console.log("Transactional recovery: retry native tool selection", {
+                        hasActiveProposal: Boolean(activeProposal),
+                    });
+                    messages[0].content = (messages[0].content ?? "") + `
+CORRECTIVE INSTRUCTIONS FOR THE CURRENT TURN:
+The previous response was rejected because it contained unsupported transactional text.
+Re-evaluate the latest customer request using the conversation and verified state.
+If the customer explicitly requests a complete new separate booking, call the appropriate tools to obtain verified workshop IDs and availability, then create_booking_proposal.
+If the customer requests a change to an active pending proposal, use its verified details and call create_booking_proposal with the revised complete details.
+If the customer wants to review an active proposal, call get_active_booking_proposal.
+If the customer wants to change an accepted reservation, explain that staff assistance is required; do not create a new proposal for that change.
+For enquiries or incomplete or ambiguous requests, answer normally or ask a specific clarification.
+Never output a quotation, confirmation instructions, hidden reference placeholders, or unsupported transaction claims yourself.
+`;
+                    // Preserve the tool-round budget for this single correction.
+                    // If the last round was reached, allow one fresh tool round.
+                    round = Math.min(round - 1, MAX_TOOL_ROUNDS - 2);
+                    continue;
                 }
                 return {
                     reply: activeProposal
@@ -788,6 +821,10 @@ Do not classify a request containing a change or cancellation as RETRIEVE_EXISTI
                     );
                 }
 
+                if (call.function.name === "create_booking_proposal") {
+                    proposalCreationAttempted = true;
+                }
+
                 result = await executeTool(
                     db,
                     call.function.name,
@@ -857,6 +894,7 @@ Do not classify a request containing a change or cancellation as RETRIEVE_EXISTI
                         proposal: call.function.name === "get_active_booking_proposal"
                             ? null
                             : proposal,
+                        actionableProposal: proposal,
                     };
                 }
 
