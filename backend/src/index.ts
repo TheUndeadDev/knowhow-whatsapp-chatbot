@@ -16,6 +16,16 @@ import {
 
 import type { WhatsAppEnv } from "./whatsapp";
 
+import { runBookingTests } from "./booking-test";
+
+import {
+    runBookingConcurrencyTests,
+} from "./booking-concurrency-test";
+
+import {
+    runBookingIntentTests,
+} from "./booking-intent-test";
+
 interface Env extends WhatsAppEnv {
     CHAT_API_KEY: string;
 }
@@ -45,18 +55,35 @@ export default {
             }
 
             return Response.json(
-                {
-                    error: "Method not allowed",
-                },
+                { error: "Method not allowed" },
                 { status: 405 }
             );
         }
 
-        // Authenticated chat endpoint
+        // Temporary development-only test endpoints
         if (
-            url.pathname === "/chat" &&
-            request.method === "POST"
+            url.pathname === "/test/bookings" ||
+            url.pathname === "/test/bookings/concurrency" ||
+            url.pathname === "/test/bookings/intents"
         ) {
+
+            if (
+                url.hostname !==
+                "knowhow-whatsapp-chatbot-dev.adityansujay.workers.dev"
+            ) {
+                return Response.json(
+                    { error: "Endpoint not found" },
+                    { status: 404 }
+                );
+            }
+
+            if (request.method !== "POST") {
+                return Response.json(
+                    { error: "Method not allowed" },
+                    { status: 405 }
+                );
+            }
+
             const apiKey =
                 request.headers.get("X-API-Key");
 
@@ -74,6 +101,66 @@ export default {
             }
 
             try {
+
+                switch (url.pathname) {
+
+                    case "/test/bookings/concurrency":
+                        return await runBookingConcurrencyTests(
+                            env.DB
+                        );
+
+                    case "/test/bookings/intents":
+                        return await runBookingIntentTests(
+                            env.DB
+                        );
+
+                    default:
+                        return await runBookingTests(
+                            env.DB
+                        );
+                }
+
+            } catch (error) {
+
+                console.error(
+                    "Booking test execution failed:",
+                    error
+                );
+
+                return Response.json(
+                    {
+                        success: false,
+                        error: "Booking test execution failed",
+                    },
+                    { status: 500 }
+                );
+            }
+        }
+
+        // Authenticated chat endpoint
+        if (
+            url.pathname === "/chat" &&
+            request.method === "POST"
+        ) {
+
+            const apiKey =
+                request.headers.get("X-API-Key");
+
+            if (
+                !env.CHAT_API_KEY ||
+                apiKey !== env.CHAT_API_KEY
+            ) {
+                return Response.json(
+                    {
+                        success: false,
+                        error: "Unauthorized",
+                    },
+                    { status: 401 }
+                );
+            }
+
+            try {
+
                 const body = await request.json() as {
                     message?: string;
                     phone_number?: string;
@@ -85,9 +172,7 @@ export default {
                     body.message.length > 2000
                 ) {
                     return Response.json(
-                        {
-                            error: "Invalid message",
-                        },
+                        { error: "Invalid message" },
                         { status: 400 }
                     );
                 }
@@ -99,9 +184,7 @@ export default {
                     )
                 ) {
                     return Response.json(
-                        {
-                            error: "Invalid phone number",
-                        },
+                        { error: "Invalid phone number" },
                         { status: 400 }
                     );
                 }
@@ -158,6 +241,7 @@ export default {
                 });
 
             } catch (error) {
+
                 console.error("Chat error:", error);
 
                 return Response.json(
@@ -172,9 +256,7 @@ export default {
 
         if (request.method !== "GET") {
             return Response.json(
-                {
-                    error: "Method not allowed",
-                },
+                { error: "Method not allowed" },
                 { status: 405 }
             );
         }
@@ -186,12 +268,13 @@ export default {
                 return Response.json({
                     status: "online",
                     service: "Know How WhatsApp Chatbot",
-                    version: "1.3.0",
+                    version: "1.5.0-dev",
                 });
             }
 
             // Studio information
             if (url.pathname === "/studio") {
+
                 const studio = await getStudioInfo(
                     env.DB
                 );
@@ -201,6 +284,7 @@ export default {
 
             // Workshop catalogue
             if (url.pathname === "/catalogue") {
+
                 const workshops = await getWorkshops(
                     env.DB
                 );
@@ -213,6 +297,7 @@ export default {
 
             // Budget recommendations
             if (url.pathname === "/recommend") {
+
                 const budget = Number(
                     url.searchParams.get("budget")
                     ?? 1000
@@ -270,13 +355,12 @@ export default {
             }
 
             return Response.json(
-                {
-                    error: "Endpoint not found",
-                },
+                { error: "Endpoint not found" },
                 { status: 404 }
             );
 
         } catch (error) {
+
             console.error("API error:", error);
 
             return Response.json(
