@@ -1,4 +1,3 @@
-
 import {
     getWorkshops,
     getStudioInfo,
@@ -28,6 +27,8 @@ import {
 import {
     runBookingIntentEdgeTests,
 } from "./booking-intent-edge-test";
+
+import { runReservationChangeTests } from "./reservation-change-test";
 
 interface Env extends WhatsAppEnv {
     CHAT_API_KEY: string;
@@ -74,7 +75,8 @@ export default {
             url.pathname === "/test/bookings" ||
             url.pathname === "/test/bookings/concurrency" ||
             url.pathname === "/test/bookings/intents" ||
-            url.pathname === "/test/bookings/intents/edge"
+            url.pathname === "/test/bookings/intents/edge" ||
+            url.pathname === "/test/reservations/changes"
         ) {
 
             if (
@@ -113,6 +115,11 @@ export default {
             try {
 
                 switch (url.pathname) {
+
+                    case "/test/reservations/changes":
+                        return await runReservationChangeTests(
+                            env.DB
+                        );
 
                     case "/test/bookings/concurrency":
                         return await runBookingConcurrencyTests(

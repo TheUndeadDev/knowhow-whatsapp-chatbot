@@ -1,4 +1,3 @@
-
 import { getWorkshops } from "./catalogue";
 import { checkAvailability } from "./availability";
 
@@ -31,6 +30,7 @@ type BookingRow = {
     confirmed_at: string | null;
     cancelled_at: string | null;
     created_at: string;
+    revision: number;
 };
 
 type BookingItemRow = {
@@ -116,6 +116,7 @@ export async function getBooking(
                 : booking.status,
             expiresAt: booking.expires_at,
             createdAt: booking.created_at,
+            revision: booking.revision,
             items: items.results.map(item => ({
                 workshopId: item.workshop_id,
                 workshopName: item.workshop_name,
@@ -535,7 +536,8 @@ export async function listBookings(
                 THEN 'expired'
                 ELSE status
             END AS status,
-            expires_at
+            expires_at,
+            revision
         FROM bookings
         WHERE customer_id = ?
         ORDER BY created_at DESC
@@ -565,6 +567,7 @@ export async function cancelBooking(
         UPDATE bookings
         SET
             status = 'cancelled',
+            revision = revision + 1,
             cancelled_at = CURRENT_TIMESTAMP,
             cancellation_reason = 'Customer requested',
             updated_at = CURRENT_TIMESTAMP
@@ -577,8 +580,10 @@ export async function cancelBooking(
             FROM payments
             WHERE payments.booking_id = bookings.id
             AND payments.status IN (
+                'pending',
                 'processing',
-                'paid'
+                'paid',
+                'refunded'
             )
         )
     `).bind(

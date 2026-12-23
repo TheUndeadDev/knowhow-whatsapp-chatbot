@@ -1,4 +1,3 @@
-
 import {
     createBooking,
     getBooking,
@@ -97,10 +96,12 @@ export async function runBookingConcurrencyTests(
             UPDATE bookings
             SET
                 status = 'cancelled',
+                revision = revision + 1,
                 cancelled_at = CURRENT_TIMESTAMP,
                 updated_at = CURRENT_TIMESTAMP
             WHERE customer_id IN (?, ?)
             AND status = 'pending_payment'
+            AND datetime(expires_at) > CURRENT_TIMESTAMP
         `).bind(
             customerA,
             customerB
@@ -405,14 +406,15 @@ export async function runBookingConcurrencyTests(
 
         // The expiry trigger prevents directly
         // assigning a past expiry to an active hold.
-        // Temporarily use a valid one-second hold.
+        // Temporarily use a valid short hold.
         const shortExpiry = new Date(
             Date.now() + 2000
         ).toISOString();
 
         await db.prepare(`
             UPDATE bookings
-            SET expires_at = ?
+            SET expires_at = ?,
+                revision = revision + 1
             WHERE id = ?
             AND customer_id = ?
         `).bind(
