@@ -26,6 +26,10 @@ import {
     runBookingIntentTests,
 } from "./booking-intent-test";
 
+import {
+    runBookingIntentEdgeTests,
+} from "./booking-intent-edge-test";
+
 interface Env extends WhatsAppEnv {
     CHAT_API_KEY: string;
 }
@@ -39,7 +43,10 @@ export default {
 
         const url = new URL(request.url);
 
-        // WhatsApp webhook
+        // ==========================================
+        // WHATSAPP WEBHOOK
+        // ==========================================
+
         if (url.pathname === "/webhook") {
 
             if (request.method === "GET") {
@@ -60,13 +67,18 @@ export default {
             );
         }
 
-        // Temporary development-only test endpoints
+        // ==========================================
+        // DEVELOPMENT-ONLY BOOKING TEST ENDPOINTS
+        // ==========================================
+
         if (
             url.pathname === "/test/bookings" ||
             url.pathname === "/test/bookings/concurrency" ||
-            url.pathname === "/test/bookings/intents"
+            url.pathname === "/test/bookings/intents" ||
+            url.pathname === "/test/bookings/intents/edge"
         ) {
 
+            // Restrict tests to the development Worker.
             if (
                 url.hostname !==
                 "knowhow-whatsapp-chatbot-dev.adityansujay.workers.dev"
@@ -114,6 +126,11 @@ export default {
                             env.DB
                         );
 
+                    case "/test/bookings/intents/edge":
+                        return await runBookingIntentEdgeTests(
+                            env.DB
+                        );
+
                     default:
                         return await runBookingTests(
                             env.DB
@@ -137,7 +154,10 @@ export default {
             }
         }
 
-        // Authenticated chat endpoint
+        // ==========================================
+        // AUTHENTICATED CHAT ENDPOINT
+        // ==========================================
+
         if (
             url.pathname === "/chat" &&
             request.method === "POST"
@@ -166,6 +186,7 @@ export default {
                     phone_number?: string;
                 };
 
+                // Validate incoming message.
                 if (
                     typeof body.message !== "string" ||
                     !body.message.trim() ||
@@ -177,6 +198,7 @@ export default {
                     );
                 }
 
+                // Validate customer phone number.
                 if (
                     typeof body.phone_number !== "string" ||
                     !/^\+?[1-9]\d{7,14}$/.test(
@@ -197,24 +219,28 @@ export default {
                     .trim()
                     .replace(/^\+/, "");
 
+                // Retrieve or create customer.
                 const customerId =
                     await getOrCreateCustomer(
                         env.DB,
                         phoneNumber
                     );
 
+                // Retrieve or create active conversation.
                 const conversationId =
                     await getOrCreateConversation(
                         env.DB,
                         customerId
                     );
 
+                // Retrieve conversation history.
                 const history =
                     await getChatHistory(
                         env.DB,
                         conversationId
                     );
 
+                // Generate agentic AI response.
                 const result = await generateReply(
                     env.AI,
                     env.DB,
@@ -222,6 +248,7 @@ export default {
                     history
                 );
 
+                // Persist the conversation turn.
                 await saveChatTurn(
                     env.DB,
                     conversationId,
@@ -254,6 +281,10 @@ export default {
             }
         }
 
+        // ==========================================
+        // PUBLIC READ-ONLY ENDPOINTS
+        // ==========================================
+
         if (request.method !== "GET") {
             return Response.json(
                 { error: "Method not allowed" },
@@ -263,16 +294,17 @@ export default {
 
         try {
 
-            // Health endpoint
+            // Health endpoint.
             if (url.pathname === "/") {
+
                 return Response.json({
                     status: "online",
                     service: "Know How WhatsApp Chatbot",
-                    version: "1.5.0-dev",
+                    version: "1.5.1-dev",
                 });
             }
 
-            // Studio information
+            // Studio information.
             if (url.pathname === "/studio") {
 
                 const studio = await getStudioInfo(
@@ -282,7 +314,7 @@ export default {
                 return Response.json(studio);
             }
 
-            // Workshop catalogue
+            // Workshop catalogue.
             if (url.pathname === "/catalogue") {
 
                 const workshops = await getWorkshops(
@@ -295,7 +327,7 @@ export default {
                 });
             }
 
-            // Budget recommendations
+            // Budget-based recommendations.
             if (url.pathname === "/recommend") {
 
                 const budget = Number(
@@ -354,6 +386,7 @@ export default {
                 });
             }
 
+            // Unknown endpoint.
             return Response.json(
                 { error: "Endpoint not found" },
                 { status: 404 }
