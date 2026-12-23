@@ -1,13 +1,12 @@
 
-import { getWorkshops, getStudioInfo } from "./catalogue";
-import { generateReply } from "./agent";
+import {
+    getWorkshops,
+    getStudioInfo,
+} from "./catalogue";
 
 import {
-    getOrCreateCustomer,
-    getOrCreateConversation,
-    getChatHistory,
-    saveChatTurn,
-} from "./database";
+    processCustomerMessage,
+} from "./conversation";
 
 import {
     verifyWebhook,
@@ -68,7 +67,7 @@ export default {
         }
 
         // ==========================================
-        // DEVELOPMENT-ONLY BOOKING TEST ENDPOINTS
+        // DEVELOPMENT BOOKING TEST ENDPOINTS
         // ==========================================
 
         if (
@@ -78,7 +77,6 @@ export default {
             url.pathname === "/test/bookings/intents/edge"
         ) {
 
-            // Restrict tests to the development Worker.
             if (
                 url.hostname !==
                 "knowhow-whatsapp-chatbot-dev.adityansujay.workers.dev"
@@ -158,10 +156,14 @@ export default {
         // AUTHENTICATED CHAT ENDPOINT
         // ==========================================
 
-        if (
-            url.pathname === "/chat" &&
-            request.method === "POST"
-        ) {
+        if (url.pathname === "/chat") {
+
+            if (request.method !== "POST") {
+                return Response.json(
+                    { error: "Method not allowed" },
+                    { status: 405 }
+                );
+            }
 
             const apiKey =
                 request.headers.get("X-API-Key");
@@ -179,102 +181,98 @@ export default {
                 );
             }
 
+            let body: {
+                message?: string;
+                phone_number?: string;
+            };
+
             try {
 
-                const body = await request.json() as {
+                const payload = await request.json();
+
+                if (
+                    !payload ||
+                    typeof payload !== "object" ||
+                    Array.isArray(payload)
+                ) {
+                    throw new Error("INVALID_BODY");
+                }
+
+                body = payload as {
                     message?: string;
                     phone_number?: string;
                 };
 
-                // Validate incoming message.
-                if (
-                    typeof body.message !== "string" ||
-                    !body.message.trim() ||
-                    body.message.length > 2000
-                ) {
-                    return Response.json(
-                        { error: "Invalid message" },
-                        { status: 400 }
-                    );
-                }
-
-                // Validate customer phone number.
-                if (
-                    typeof body.phone_number !== "string" ||
-                    !/^\+?[1-9]\d{7,14}$/.test(
-                        body.phone_number.trim()
-                    )
-                ) {
-                    return Response.json(
-                        { error: "Invalid phone number" },
-                        { status: 400 }
-                    );
-                }
-
-                const start = Date.now();
-
-                const message = body.message.trim();
-
-                const phoneNumber = body.phone_number
-                    .trim()
-                    .replace(/^\+/, "");
-
-                // Retrieve or create customer.
-                const customerId =
-                    await getOrCreateCustomer(
-                        env.DB,
-                        phoneNumber
-                    );
-
-                // Retrieve or create active conversation.
-                const conversationId =
-                    await getOrCreateConversation(
-                        env.DB,
-                        customerId
-                    );
-
-                // Retrieve conversation history.
-                const history =
-                    await getChatHistory(
-                        env.DB,
-                        conversationId
-                    );
-
-                // Generate agentic AI response.
-                const result = await generateReply(
-                    env.AI,
-                    env.DB,
-                    message,
-                    history
-                );
-
-                // Persist the conversation turn.
-                await saveChatTurn(
-                    env.DB,
-                    conversationId,
-                    message,
-                    result.reply
-                );
-
-                return Response.json({
-                    success: true,
-                    customer_id: customerId,
-                    conversation_id: conversationId,
-                    reply: result.reply,
-                    model: result.model,
-                    history_messages: history.length,
-                    usage: result.usage,
-                    latency_ms: Date.now() - start,
-                });
-
-            } catch (error) {
-
-                console.error("Chat error:", error);
+            } catch {
 
                 return Response.json(
                     {
                         success: false,
-                        error: "Unable to generate response",
+                        error: "Invalid JSON request body",
+                    },
+                    { status: 400 }
+                );
+            }
+
+            // Validate incoming message.
+
+            if (
+                typeof body.message !== "string" ||
+                !body.message.trim() ||
+                body.message.length > 2000
+            ) {
+                return Response.json(
+                    {
+                        success: false,
+                        error: "Invalid message",
+                    },
+                    { status: 400 }
+                );
+            }
+
+            // Validate phone number.
+
+            if (
+                typeof body.phone_number !== "string" ||
+                !/^\+?[1-9]\d{7,14}$/.test(
+                    body.phone_number.trim()
+                )
+            ) {
+                return Response.json(
+                    {
+                        success: false,
+                        error: "Invalid phone number",
+                    },
+                    { status: 400 }
+                );
+            }
+
+            try {
+
+                // All customer conversation processing
+                // now goes through the shared handler.
+
+                const result =
+                    await processCustomerMessage(
+                        env.AI,
+                        env.DB,
+                        body.phone_number,
+                        body.message
+                    );
+
+                return Response.json(result);
+
+            } catch (error) {
+
+                console.error(
+                    "Customer conversation processing failed:",
+                    error
+                );
+
+                return Response.json(
+                    {
+                        success: false,
+                        error: "Unable to process message",
                     },
                     { status: 500 }
                 );
@@ -295,16 +293,18 @@ export default {
         try {
 
             // Health endpoint.
+
             if (url.pathname === "/") {
 
                 return Response.json({
                     status: "online",
                     service: "Know How WhatsApp Chatbot",
-                    version: "1.5.1-dev",
+                    version: "1.6.0-dev",
                 });
             }
 
             // Studio information.
+
             if (url.pathname === "/studio") {
 
                 const studio = await getStudioInfo(
@@ -315,6 +315,7 @@ export default {
             }
 
             // Workshop catalogue.
+
             if (url.pathname === "/catalogue") {
 
                 const workshops = await getWorkshops(
@@ -328,6 +329,7 @@ export default {
             }
 
             // Budget-based recommendations.
+
             if (url.pathname === "/recommend") {
 
                 const budget = Number(
@@ -386,7 +388,6 @@ export default {
                 });
             }
 
-            // Unknown endpoint.
             return Response.json(
                 { error: "Endpoint not found" },
                 { status: 404 }
