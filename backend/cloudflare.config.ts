@@ -3,7 +3,7 @@ import * as entrypoint from "./src/index.ts" with { type: "cf-worker" };
 
 export default defineConfig({
     worker: {
-        name: "knowhow-whatsapp-chatbot",
+        name: "knowhow-whatsapp-chatbot-dev",
         compatibilityDate: "2026-12-17",
         entrypoint,
         observability: {
