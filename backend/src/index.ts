@@ -9,21 +9,50 @@ import {
     saveChatTurn,
 } from "./database";
 
-interface Env {
-    AI: Ai;
-    DB: D1Database;
+import {
+    verifyWebhook,
+    handleWebhook,
+} from "./whatsapp";
+
+import type { WhatsAppEnv } from "./whatsapp";
+
+interface Env extends WhatsAppEnv {
     CHAT_API_KEY: string;
 }
 
 export default {
     async fetch(
         request: Request,
-        env: Env
+        env: Env,
+        ctx: ExecutionContext
     ): Promise<Response> {
 
         const url = new URL(request.url);
 
-        // Chat endpoint
+        // WhatsApp webhook
+        if (url.pathname === "/webhook") {
+
+            if (request.method === "GET") {
+                return verifyWebhook(request, env);
+            }
+
+            if (request.method === "POST") {
+                return await handleWebhook(
+                    request,
+                    env,
+                    ctx
+                );
+            }
+
+            return Response.json(
+                {
+                    error: "Method not allowed",
+                },
+                { status: 405 }
+            );
+        }
+
+        // Authenticated chat endpoint
         if (
             url.pathname === "/chat" &&
             request.method === "POST"
@@ -141,8 +170,6 @@ export default {
             }
         }
 
-        // Only GET requests are allowed
-        // for the remaining endpoints.
         if (request.method !== "GET") {
             return Response.json(
                 {
@@ -159,7 +186,7 @@ export default {
                 return Response.json({
                     status: "online",
                     service: "Know How WhatsApp Chatbot",
-                    version: "1.2.0",
+                    version: "1.3.0",
                 });
             }
 
@@ -184,7 +211,7 @@ export default {
                 });
             }
 
-            // Budget-based recommendations
+            // Budget recommendations
             if (url.pathname === "/recommend") {
                 const budget = Number(
                     url.searchParams.get("budget")
