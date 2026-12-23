@@ -1,0 +1,23 @@
+
+# Dependencies
+node_modules/
+
+# Cloudflare generated files
+.wrangler/
+.cloudflare/
+
+# Environment variables and secrets
+.env
+.env.*
+.dev.vars
+.dev.vars.*
+!.env.example
+
+# Build and test outputs
+dist/
+coverage/
+*.log
+
+# Operating system files
+.DS_Store
+Thumbs.db
